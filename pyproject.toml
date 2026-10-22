@@ -1,0 +1,79 @@
+[project]
+name = "devision"
+version = "0.3.0.dev1"
+description = "Vision decision model: image + questions -> Jev-format calibrated answers"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+keywords = ["decision-model", "calibration", "vision", "jev", "system-one", "laya", "rlcd"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "laya==0.3.22",
+    "torch>=2.4",
+    "transformers>=5.0",
+    "safetensors>=0.4",
+    "huggingface_hub>=0.30",
+    "pillow>=10.0",
+    "numpy>=1.26",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pyright>=1.1.380",
+    "httpx>=0.27",
+    "pyarrow>=25.0.1",
+    "peft>=0.13",
+    "swanlab>=0.10.1",
+    "psutil>=5.9",
+    "pyyaml>=6",
+]
+
+[project.urls]
+Homepage = "https://github.com/byebyebruce/devision"
+Model = "https://huggingface.co/lukbit/devision"
+"Training log" = "https://github.com/byebyebruce/devision/blob/master/docs/training-log.md"
+
+[project.scripts]
+devision-align = "devision.train.cli:align_main"
+devision-train = "devision.train.cli:train_main"
+devision-eval = "devision.train.cli:eval_main"
+devision-serve = "devision.serve:serve_main"
+devision-pipeline = "devision.train.pipeline:pipeline_main"
+devision-compare = "devision.train.cli:compare_main"
+devision-calibrate = "devision.train.cli:calibrate_main"
+
+[project.optional-dependencies]
+# `pip install "devision[train]"` adds training, evaluation, calibration and experiment pipelines (devision.train:
+# devision-align / -train / -eval / -calibrate / -compare / -pipeline). Inference and devision-serve need nothing extra.
+train = [
+    "peft>=0.13",
+    "psutil>=5.9",
+    "pyyaml>=6",
+    "swanlab>=0.10.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+# the source distribution is the package only; training scripts, configs and docs stay in the repository
+only-include = ["src", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: trains a tiny model end to end (seconds to a minute on CPU)"]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "basic"
+reportMissingTypeStubs = false
