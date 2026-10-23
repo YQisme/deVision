@@ -54,7 +54,18 @@ uv run python deploy/server.py --device cuda --port 8000
 uv run python deploy/run_infer.py path/to.jpg --device cpu
 ```
 
-环境变量：`DEVICE=cpu|cuda`（默认 `cpu`），`PORT=8000`。
+环境变量：`DEVICE=cpu|cuda`（默认 `cpu`），`PORT=8000`；`start-api` 另支持 `HOST`（默认 `0.0.0.0` 允许局域网；仅本机用 `127.0.0.1`）。
+
+局域网访问示例（服务端）：
+
+```bat
+set DEVICE=cuda
+set HOST=0.0.0.0
+set PORT=8000
+start-api.bat
+```
+
+客户端用 `http://<服务端局域网IP>:8000/predict`。若仍 `ECONNREFUSED`：确认服务已起来、IP/端口正确，并放行 Windows 防火墙入站（TCP 8000）。
 
 `setup` 会在 `uv sync` 之后用 PyTorch 官方源覆盖安装 CPU 或 CUDA（cu121）版 torch。启动脚本一律 `uv run --no-sync`，避免再次同步 lockfile 把 CUDA torch 换回 CPU 版。
 

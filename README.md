@@ -25,7 +25,7 @@ pip install "devision[train]"   # 再加训练
 | `deploy/pack.bat` / `deploy/pack.sh` | Win / Linux | 有网环境打包（不含 `.venv`） |
 | `deploy/pack-offline.sh` | Linux | 离线包（源码 + 模型 + wheels） |
 
-环境变量（启动脚本通用）：`DEVICE=cpu|cuda`（默认 `cpu`），`PORT=8000`。详见 [`deploy/README.md`](deploy/README.md)。
+环境变量（启动脚本通用）：`DEVICE=cpu|cuda`（默认 `cpu`），`PORT=8000`；常驻 API 另支持 `HOST`（默认 `0.0.0.0`，局域网可访问；仅本机则设 `HOST=127.0.0.1`）。详见 [`deploy/README.md`](deploy/README.md)。
 
 ---
 
