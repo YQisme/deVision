@@ -13,7 +13,7 @@ pip install devision            # 推理 + HTTP 服务
 pip install "devision[train]"   # 再加训练
 ```
 
-需要 **Python 3.11+**。在本仓库里开发 / 本地部署用 `uv sync`。
+需要 **Python 3.11+** 和 **[uv](https://docs.astral.sh/uv/)**（本仓库开发 / 目标机 `deploy/setup` 都依赖它）。本仓库内用 `uv sync` 装依赖。
 
 本地部署相关文件集中在 [`deploy/`](deploy/)（常驻 API、安装、打包）；根目录的 `start-api` / `start-web` 只是快捷入口。
 
@@ -122,6 +122,20 @@ deploy\pack.bat           # Windows
 
 **2. 目标机安装（cpu / cuda 只选一个）**
 
+目标机需已装 **Python 3.11+** 和 **uv**（`setup` 会调用 `uv sync`）。若提示 `uv not found`，先安装：
+
+```bash
+# Linux / macOS
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# 装完后重新打开终端，或: source $HOME/.local/bin/env
+```
+
+```powershell
+# Windows（PowerShell）
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+# 装完后重新打开终端，确认: uv --version
+```
+
 Linux：
 
 ```bash
@@ -136,11 +150,9 @@ DEVICE=cpu ./start-api.sh
 DEVICE=cuda ./start-api.sh
 ```
 
-Windows：
+Windows（解压后进入目录；下面两组只跑一组，不要 cpu 和 cuda 都跑）：
 
 ```bat
-REM 解压后进入目录。下面两行选一组执行，不要 cpu 和 cuda 都跑。
-
 REM --- 仅 CPU ---
 deploy\setup.bat cpu
 set DEVICE=cpu
@@ -151,6 +163,8 @@ deploy\setup.bat cuda
 set DEVICE=cuda
 start-api.bat
 ```
+
+`setup` 结束后检查输出应类似 `torch 2.x.x+cu121` 且 `cuda_available True`。若变成 `+cpu` / `False`，多半是后来又跑了会同步 lockfile 的 `uv run`（会覆盖 CUDA 版 torch）；请用本仓库自带的 `start-*.bat` / `start-*.sh`（已加 `--no-sync`），或再执行一次 `deploy\setup.bat cuda`。`Failed to hardlink` 只是缓存盘与项目盘不同，可忽略。
 
 ### B. 目标机不能联网（离线）
 

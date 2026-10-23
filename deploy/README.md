@@ -16,6 +16,20 @@
 
 仓库根目录的 `start-api.*` / `start-web.*` 只是转发到这里，方便双击。
 
+## 前置条件
+
+目标机执行 `setup` / `start-*` 前需已装 **Python 3.11+** 和 **[uv](https://docs.astral.sh/uv/)**。未安装时：
+
+```bash
+# Linux / macOS
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+```powershell
+# Windows
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
 ## 常用命令
 
 在仓库根目录执行（脚本内部会 `cd` 到根目录）：
@@ -41,6 +55,8 @@ uv run python deploy/run_infer.py path/to.jpg --device cpu
 ```
 
 环境变量：`DEVICE=cpu|cuda`（默认 `cpu`），`PORT=8000`。
+
+`setup` 会在 `uv sync` 之后用 PyTorch 官方源覆盖安装 CPU 或 CUDA（cu121）版 torch。启动脚本一律 `uv run --no-sync`，避免再次同步 lockfile 把 CUDA torch 换回 CPU 版。
 
 ## 数据与模型约定
 

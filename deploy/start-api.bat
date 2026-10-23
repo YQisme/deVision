@@ -1,6 +1,7 @@
 @echo off
+setlocal EnableExtensions
 chcp 65001 >nul
-cd /d "%~dp0.."
+cd /d "%~dp0\.."
 
 if "%DEVICE%"=="" set "DEVICE=cpu"
 if "%PORT%"=="" set "PORT=8000"
@@ -13,9 +14,10 @@ echo.
 echo Loading model, please wait (first start may take ~30s) ...
 echo.
 
-uv run python deploy/server.py --device %DEVICE% --port %PORT%
+rem --no-sync keeps CUDA/CPU torch installed by deploy\setup.bat
+uv run --no-sync python deploy/server.py --device %DEVICE% --port %PORT%
 if errorlevel 1 (
   echo.
-  echo Failed. Make sure uv is installed and run "uv sync" in this folder first.
+  echo Failed. Make sure uv is installed and run deploy\setup.bat cpu^|cuda first.
   pause
 )

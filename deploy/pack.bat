@@ -1,14 +1,13 @@
 @echo off
-chcp 65001 >nul
-cd /d "%~dp0.."
+setlocal EnableExtensions EnableDelayedExpansion
+cd /d "%~dp0\.."
 
-set "NAME=devision-portable-%DATE:~0,4%%DATE:~5,2%%DATE:~8,2%"
-set "NAME=%NAME: =0%"
-set "OUT=%TEMP%\%NAME%"
+for /f %%I in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd"') do set "STAMP=%%I"
+set "NAME=devision-portable-%STAMP%"
+set "ZIP=%CD%\%NAME%.zip"
 
 echo Packing %NAME%.zip ...
-if exist "%OUT%" rmdir /s /q "%OUT%"
-mkdir "%OUT%"
+if exist "%ZIP%" del /f /q "%ZIP%"
 
 where tar >nul 2>&1
 if errorlevel 1 (
@@ -17,21 +16,50 @@ if errorlevel 1 (
   exit /b 1
 )
 
-:: 用 tar 打包，排除大目录与虚拟环境
-tar -a -cf "%CD%\%NAME%.zip" ^
-  --exclude=".venv" --exclude=".git" --exclude="__pycache__" ^
-  --exclude="data" --exclude="runs" --exclude="examples/pic" ^
-  --exclude="*.pyc" ^
-  deploy pyproject.toml uv.lock README.md LICENSE ^
-  start-api.bat start-web.bat start-api.sh start-web.sh ^
-  src configs examples assets docs scripts tests AGENTS.md CLAUDE.md TODO.md .python-version 2>nul
+set "ITEMS="
+for %%P in (
+  deploy
+  pyproject.toml
+  uv.lock
+  README.md
+  LICENSE
+  start-api.bat
+  start-web.bat
+  start-api.sh
+  start-web.sh
+  src
+  configs
+  examples
+  assets
+  docs
+  scripts
+  tests
+  AGENTS.md
+  CLAUDE.md
+  TODO.md
+  .python-version
+) do if exist "%%P" set "ITEMS=!ITEMS! "%%P""
 
 if exist "checkpoints\devision\model.safetensors" (
-  tar -a -rf "%CD%\%NAME%.zip" checkpoints\devision
+  set "ITEMS=!ITEMS! "checkpoints\devision""
 ) else (
   echo WARN: checkpoints\devision missing. Target needs HF or manual model copy.
 )
 
-echo Done: %CD%\%NAME%.zip
+rem One-shot zip; do not use tar -a -rf (Windows tar rejects -a with -r)
+tar -a -cf "%ZIP%" --exclude=".venv" --exclude=".git" --exclude="__pycache__" --exclude="data" --exclude="runs" --exclude="examples/pic" --exclude="*.pyc" !ITEMS!
+if errorlevel 1 (
+  echo Pack failed.
+  pause
+  exit /b 1
+)
+
+if not exist "%ZIP%" (
+  echo Pack failed: %ZIP% not created.
+  pause
+  exit /b 1
+)
+
+echo Done: %ZIP%
 echo On target: unzip, run deploy\setup.bat cpu or deploy\setup.bat cuda, then start-api.bat
 pause

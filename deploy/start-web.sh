@@ -20,4 +20,5 @@ echo
 echo "Loading model, please wait (first start may take ~30s) ..."
 echo
 
-exec uv run devision-serve --checkpoint "${CKPT}" --device "${DEVICE}" --port "${PORT}"
+# --no-sync keeps CUDA/CPU torch installed by deploy/setup.sh
+exec uv run --no-sync devision-serve --checkpoint "${CKPT}" --device "${DEVICE}" --port "${PORT}"

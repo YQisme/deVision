@@ -79,6 +79,8 @@ else
     export PATH="${HOME}/.local/bin:${PATH}"
     UV=(uv)
   fi
+  # Avoid hardlink warning when cache and .venv are on different filesystems
+  export UV_LINK_MODE="${UV_LINK_MODE:-copy}"
   echo "[online] uv sync ..."
   "${UV[@]}" sync
   if [[ "${MODE}" == "cuda" ]]; then
@@ -91,13 +93,27 @@ else
 fi
 
 echo "[check] ..."
-uv run python - <<'PY' 2>/dev/null || .venv/bin/python - <<'PY'
+# --no-sync: do not let uv run reinstall lockfile torch and undo the CUDA/CPU pin above
+CHECK_PY=(uv run --no-sync python)
+if [[ -x .venv/bin/python ]]; then
+  CHECK_PY=(.venv/bin/python)
+fi
+"${CHECK_PY[@]}" - <<'PY'
 import torch
 print("torch", torch.__version__)
 print("cuda_available", torch.cuda.is_available())
 if torch.cuda.is_available():
     print("gpu", torch.cuda.get_device_name(0))
 PY
+
+if [[ "${MODE}" == "cuda" ]]; then
+  if ! "${CHECK_PY[@]}" -c "import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)"; then
+    echo
+    echo "WARN: DEVICE=cuda but torch.cuda.is_available()=False."
+    echo "Check NVIDIA driver, then re-run: ./deploy/setup.sh cuda"
+    echo "Start scripts use uv run --no-sync so they do not overwrite CUDA torch."
+  fi
+fi
 
 if [[ ! -f checkpoints/devision/model.safetensors ]]; then
   echo "WARN: 无本地模型；有网时首次启动会尝试下载。"
