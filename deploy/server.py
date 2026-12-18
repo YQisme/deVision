@@ -56,8 +56,23 @@ decider: Any = None
 default_state: Any = ""
 
 
+def _looks_like_local_path(s: str) -> bool:
+    """粗判是否像本机路径（相对/绝对/盘符），以便给出比 base64 失败更清楚的报错。"""
+    if not s or s.startswith(("http://", "https://", "data:")):
+        return False
+    if "/" in s or "\\" in s:
+        return True
+    if len(s) >= 2 and s[1] == ":":
+        return True
+    # 短相对名，如 examples/a.jpg 已由上面命中；纯文件名也当路径试
+    return len(s) < 512 and not s.startswith(("iVBOR", "/9j/", "R0lG"))
+
+
 def _normalize_local_image(image: Any) -> Any:
-    """把 Windows/本地路径规范成存在的绝对路径；URL/Base64 原样返回。"""
+    """把 Windows/本地路径规范成存在的绝对路径；URL/Base64 原样返回。
+
+    注意：路径在 **API 所在机器** 上解析，不是 Postman/客户端那台电脑。
+    """
     if not isinstance(image, str):
         return image
     s = image.strip().strip('"').strip("'")
@@ -70,13 +85,30 @@ def _normalize_local_image(image: Any) -> Any:
         s.replace("\\", "/"),
         os.path.expanduser(s),
     ]
+    # 相对路径相对仓库根（启动脚本会 cd 到根），也相对当前工作目录
+    for base in (REPO_ROOT, Path.cwd()):
+        candidates.append(str(base / s))
+        candidates.append(str(base / s.replace("\\", "/")))
+
+    seen: set[str] = set()
     for c in candidates:
+        if c in seen:
+            continue
+        seen.add(c)
         try:
             p = Path(c)
             if p.is_file():
                 return str(p.resolve())
         except (OSError, ValueError):
             continue
+
+    if _looks_like_local_path(s):
+        raise FileNotFoundError(
+            "local image not found on API host: "
+            f"{s!r}. Path must exist on the server machine (not the client). "
+            "Prefer forward slashes in JSON, e.g. \"E:/pics/a.jpg\", "
+            "or send http(s) / data URI / base64."
+        )
 
     try:
         return str(Path(os.path.normpath(s)))
@@ -150,7 +182,10 @@ def create_app() -> FastAPI:
         if not isinstance(body, dict):
             return JSONResponse({"error": "body must be a JSON object"}, status_code=422)
 
-        image = _normalize_local_image(body.get("image"))
+        try:
+            image = _normalize_local_image(body.get("image"))
+        except FileNotFoundError as e:
+            return JSONResponse({"error": str(e)}, status_code=422)
         state = _resolve_state(body)
         questions = body.get("questions")
         if not questions:

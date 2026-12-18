@@ -4,7 +4,9 @@
 
 **deVision = Decision + Vision**：看图做决策。输入一张图片和若干英文问题，输出 Jev 格式的答案（`noul` 是非题 / `choice` 选择题）和校准过的概率。SigLIP2 看图，Laya 的 ModernBERT 决策头打分，不生成文字；没有 GPU 也能跑。
 
-模型在 Hugging Face：[`lukbit/devision`](https://huggingface.co/lukbit/devision)（当前模型 **v0.4**）；ModelScope：[`baibaibai000/devision`](https://modelscope.cn/models/baibaibai000/devision)。
+参考源代码仓库：[`byebyebruce/devision`](https://github.com/byebyebruce/devision)。模型在 Hugging Face：[`lukbit/devision`](https://huggingface.co/lukbit/devision)（当前模型 **v0.4**）；ModelScope：[`baibaibai000/devision`](https://modelscope.cn/models/baibaibai000/devision)。
+
+![image-20261103175251035](./image-20261103175251035.png) 
 
 ## 安装
 
@@ -30,6 +32,8 @@ pip install "devision[train]"   # 再加训练
 ---
 
 ## 本仓库快速启动
+
+Windows 下直接双击 `run.bat` 即可启动 Web Demo，模型及服务就绪后自动打开浏览器 http://127.0.0.1:8000/（首次使用会安装依赖，自动选择可用设备）。运行 `run.bat api` 可单独启动支持本机图片路径的常驻 API。已有虚拟环境会直接复用。
 
 ```bash
 uv sync
@@ -63,7 +67,9 @@ uv run python deploy/server.py --device cuda --port 8000
 | `POST /predict` | 推理（支持本机图片路径） |
 | `POST /v1/systemone` | 同上，兼容官方路径 |
 
-`image` 支持：本机路径（Linux `/data/a.jpg`；Windows `E:\a\b.jpg` 或 `E:/a/b.jpg`）、http(s) URL、Data URI、Base64。
+`image` 支持：本机路径、http(s) URL、Data URI、Base64。
+
+**本机路径在 API 所在机器上读文件**（局域网从别的电脑调用时，不能写客户端自己的盘符路径）。Windows JSON 请用正斜杠或双反斜杠：`"E:/a/b.jpg"` 或 `"E:\\a\\b.jpg"`（不要写未转义的 `"E:\a\b.jpg"`）。相对路径相对仓库根，例如 `"examples/1-dog-skier.jpg"`。
 
 ```bash
 curl -s http://127.0.0.1:8000/predict -H "Content-Type: application/json" -d '{
@@ -262,6 +268,97 @@ curl -s http://127.0.0.1:8000/v1/systemone -H 'Content-Type: application/json' -
 
 - **适合**：有没有某物、有几个（用选择题问）、是什么类别、颜色材质、室内室外、照片里的上下左右（用选择题问）。
 - **不适合**：示意图、图表、地图上比较两处；相对位置的是非题；图中小字（输入 256×256）；非英文、多张图。
+- **计数**：一律用 `choice`，选项用数字字符串（`"0"`…`"6"`），不要用是非题。带限定条件的计数（如「几个男人 / 几个女人」）比「一共几人」更难，建议拆成两道题，并可用一道总人数题做对照。人很小、遮挡多或概率接近均匀时转人工。
+
+按性别数人数的请求示例：
+
+```json
+{
+  "image": "examples/2-tennis-lying.jpg",
+  "state": "outdoor photo of people",
+  "questions": {
+    "n_men": {
+      "type": "choice",
+      "instructions": "How many men are in the image?",
+      "criteria": {"0": "no adult male person", "1": null, "2": null, "3": null, "4": null, "5": null}
+    },
+    "n_women": {
+      "type": "choice",
+      "instructions": "How many women are in the image?",
+      "criteria": {"0": "no adult female person", "1": null, "2": null, "3": null, "4": null, "5": null}
+    },
+    "n_people": {
+      "type": "choice",
+      "instructions": "How many people are in the image?",
+      "criteria": {"0": null, "1": null, "2": null, "3": null, "4": null, "5": null, "6": null}
+    }
+  }
+}
+```
+
+## 纠正错判与续训
+
+偶尔几条错：优先改题面 / `state` / 业务门槛（问题用英文；相近选项在 `criteria` 里加一句区分；相对位置用选择题）。同一类错反复出现再收集标注续训。
+
+### 1. 把错例写成训练 JSONL
+
+每条 = 图 + 题 + 正确的 `gold` 概率分布。格式与 [`examples/train/`](examples/train/) 相同：`noul` 的 gold 键固定为 `false` / `true`；`choice` 的 gold 键必须与 `criteria` 一致。可选 `state_text`（推理时相当于 `state`）。
+
+按性别计数的纠错样本示例：
+
+```json
+{"id": "gender-count:001", "source": "my_cctv", "image_id": "cam:001",
+ "image": "my_data/images/001.jpg",
+ "state_text": "indoor corridor CCTV frame",
+ "questions": {
+   "n_men": {"type": "choice", "instructions": "How many men are in the image?",
+             "criteria": {"0": null, "1": null, "2": null, "3": null, "4": null}},
+   "n_women": {"type": "choice", "instructions": "How many women are in the image?",
+               "criteria": {"0": null, "1": null, "2": null, "3": null, "4": null}}
+ },
+ "gold": {
+   "n_men": {"probabilities": {"0": 0.0, "1": 0.0, "2": 1.0, "3": 0.0, "4": 0.0}},
+   "n_women": {"probabilities": {"0": 0.0, "1": 1.0, "2": 0.0, "3": 0.0, "4": 0.0}}
+ }}
+```
+
+标注注意：选项顺序打乱；正确答案附近要有干扰项；多收易混样本（背影、远景、半遮挡）；训练图与验证图用不同的 `image_id`；该场景建议至少几百条，男女人数分布尽量均衡。
+
+### 2. 从现有 checkpoint 续训
+
+不必从头训。用 YAML 的 `init` 指向本地 `checkpoints/devision` 或 `lukbit/devision`，只跑决策阶段（`kind: train`）。可参考 [`configs/pub-only-a100.yaml`](configs/pub-only-a100.yaml)、[`configs/example.yaml`](configs/example.yaml)。
+
+```yaml
+# configs/gender-count-fix.yaml（示例）
+name: gender-count-fix
+device: cuda   # 或 cpu / mps
+stages:
+  - name: stage2
+    kind: train
+    init: checkpoints/devision
+    data: my_data/gender_count_train.jsonl
+    val: my_data/gender_count_val.jsonl
+    params:
+      epochs: 1
+      lr_new: 2.0e-5
+      lr_head: 1.0e-5
+      lr_lora: 5.0e-5
+      warmup: 100
+```
+
+```bash
+pip install "devision[train]"                 # 本仓库 uv sync 已含训练依赖
+uv run devision-pipeline configs/example.yaml # 先用示例数据确认流程
+uv run devision-pipeline configs/gender-count-fix.yaml
+```
+
+同一 YAML 再跑会从 `runs/<name>/.../resume.pt` 续跑。只有纠错集、没有通用题回放时容易忘掉旧能力：尽量混入一部分普通计数 / 存在题，或只训 1 epoch、保持较小学习率。
+
+训完后用新权重起常驻 API：
+
+```bash
+uv run python deploy/server.py --checkpoint runs/gender-count-fix/stage2 --device cuda
+```
 
 ## 效果
 
@@ -286,7 +383,9 @@ bash scripts/data/build_all.sh data              # 从公开数据集生成训�
 uv run devision-pipeline configs/scratch.yaml    # 从头训练
 ```
 
-每一轮训练是 `configs/` 里的一个 YAML，再跑同一个 YAML 是续跑。数据格式见 [`examples/train/`](https://github.com/byebyebruce/devision/tree/master/examples/train)，发布模型 v0.3 的配置是 [`configs/r15-vision.yaml`](https://github.com/byebyebruce/devision/blob/master/configs/r15-vision.yaml)（从 v0.2 继续训练，不是从零训练）。
+每一轮训练是 `configs/` 里的一个 YAML，再跑同一个 YAML 是续跑。数据格式见 [`examples/train/`](examples/train/)，发布模型 v0.3 的配置是 [`configs/r15-vision.yaml`](configs/r15-vision.yaml)（从 v0.2 继续训练，不是从零训练）。
+
+业务场景上的错判纠正、按性别计数续训等，见上文「纠正错判与续训」。从已有权重继续训时，把 YAML 的 `init` 设为 `checkpoints/devision` 或 `lukbit/devision` 即可（参考 [`configs/pub-only-a100.yaml`](configs/pub-only-a100.yaml)）。
 
 ## 许可
 

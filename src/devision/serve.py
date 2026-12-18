@@ -100,12 +100,15 @@ def serve_main(argv=None) -> None:
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--examples", default="examples", help="directory of demo images")
     p.add_argument("--no-demo", action="store_true", help="API only, no page at /")
+    p.add_argument("--open-browser", action="store_true", help="open the demo after the HTTP server starts")
     p.add_argument("--threads", type=int, help="CPU threads for inference (default: torch's choice)")
     p.add_argument("--device", default="auto", help="auto (default: the fastest available, CPU if there is no GPU), cpu, cuda or mps")
     p.add_argument("--revision", help="hub commit, tag or branch when --checkpoint is a repo id")
     p.add_argument("--reading", choices=("auto", "on", "off"), default="auto",
                    help="auto (default): the reading combination if the checkpoint has reading/; on: require it; off: plain Decider")
     a = p.parse_args(argv)
+    if a.no_demo and a.open_browser:
+        p.error("--open-browser requires the web demo")
     if a.threads:
         import torch
 
@@ -124,4 +127,21 @@ def serve_main(argv=None) -> None:
     app = create_app(decider)
     if not a.no_demo:
         app.include_router(demo_router(a.examples))
-    uvicorn.run(app, host=a.host, port=a.port)
+    if a.open_browser:
+        import webbrowser
+
+        class BrowserServer(uvicorn.Server):
+            async def startup(self, sockets=None):
+                await super().startup(sockets=sockets)
+                if self.started:
+                    host = "127.0.0.1" if a.host == "0.0.0.0" else a.host
+                    url = f"http://{host}:{a.port}/"
+                    print(f"Web Demo: {url}", flush=True)
+                    try:
+                        webbrowser.open(url)
+                    except Exception as exc:
+                        print(f"Could not open browser: {exc}", flush=True)
+
+        BrowserServer(uvicorn.Config(app, host=a.host, port=a.port)).run()
+    else:
+        uvicorn.run(app, host=a.host, port=a.port)

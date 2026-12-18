@@ -74,5 +74,6 @@ start-api.bat
 - 权重：`checkpoints/devision/`（含 `model.safetensors`）；缺失时回退 Hugging Face `lukbit/devision`
 - 业务样例图：`examples/pic/<批次>/<摄像头>/`（本地私有，默认不进 Git、不进发布包）
 - 官方演示图：`examples/*.jpg`
+- `/predict` 的 `image` 若是本地路径：必须是 **API 主机上存在的文件**；跨机请用 URL / Base64 / Data URI
 
 更完整的接口说明见仓库根目录 [README.md](../README.md)。

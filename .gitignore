@@ -61,6 +61,16 @@ Desktop.ini
 /.claude/worktrees/
 /.local-dev/
 /critic/
+/.codex/
+/.agents/
+
+# --- Local logs / temporary files ---
+*.log
+*.pid
+*.tmp
+*.bak
+/logs/
+/tmp/
 
 # --- Training / experiment artifacts ---
 /data/
@@ -72,8 +82,12 @@ outputs/
 *.pt
 *.pth
 *.ckpt
+*.safetensors
+*.onnx
 !tests/**/*.pt
 !tests/**/*.pth
+!tests/**/*.safetensors
+!tests/**/*.onnx
 
 # --- 本地业务样例图（不进仓库 / 不进发布包） ---
 /examples/pic/**
