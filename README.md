@@ -1,12 +1,126 @@
-<p align="center"><img src="https://raw.githubusercontent.com/byebyebruce/devision/master/assets/logo.png" alt="deVision" width="200"></p>
+<p align="center"><img src="./assets/logo.png" alt="deVision" width="200"></p>
 
 # deVision
 
-**deVision = Decision + Vision**：看图做决策。输入一张图片和若干英文问题，输出 Jev 格式的答案（`noul` 是非题 / `choice` 选择题）和校准过的概率。SigLIP2 看图，Laya 的 ModernBERT 决策头打分，不生成文字；没有 GPU 也能跑。
+**deVision = Decision + Vision**，是一款面向视觉理解和结构化决策的模型。输入一张图片、可选的文字背景和若干英文问题，模型根据图像内容为候选答案打分，输出与 Jev 兼容的 JSON 结果及经过温度校准的概率。
 
-参考源代码仓库：[`byebyebruce/devision`](https://github.com/byebyebruce/devision)。模型在 Hugging Face：[`lukbit/devision`](https://huggingface.co/lukbit/devision)（当前模型 **v0.4**）；ModelScope：[`baibaibai000/devision`](https://modelscope.cn/models/baibaibai000/devision)。
+当前本地部署使用 **deVision v0.4**，支持 CPU、NVIDIA CUDA GPU 和 Apple MPS，可通过 Python API、HTTP API 或 Web Demo 使用。模型权重见 Hugging Face [`lukbit/devision`](https://huggingface.co/lukbit/devision) 和 ModelScope [`baibaibai000/devision`](https://modelscope.cn/models/baibaibai000/devision)。
 
-![image-20261103175251035](./image-20261103175251035.png) 
+![deVision Web Demo](./image-20261103175251035.png)
+
+## 模型原理
+
+### 1. 任务定义
+
+deVision 属于视觉语言模型中的判别式视觉问答模型。每次推理都围绕事先给定的问题和候选答案展开，支持两类决策任务。
+
+| 题型 | 输入 | 输出 | 示例 |
+|---|---|---|---|
+| `noul`（是非题） | 一个英文问题 | 陈述成立的概率 `P(true)` | 图片中有狗吗？ |
+| `choice`（选择题） | 一个英文问题及 2–255 个候选选项 | 每个选项的概率、最优选项及置信度 | 图片里的交通工具属于汽车、公交车还是自行车？ |
+
+`state` 用于提供相关背景，例如 `indoor corridor CCTV frame`，帮助模型理解拍摄环境和问题语境。模型通过一次前向计算直接获得候选答案的分数，`usage.output_tokens` 为 0，因此适合将结果交给业务规则、统计程序或后续工作流处理。
+
+### 2. 网络结构与推理流程
+
+```mermaid
+flowchart TD
+    A[输入图片] --> B[RGB 转换与 256×256 等比例缩放填充]
+    B --> C[SigLIP2 视觉编码器]
+    C --> D[256 个图像 Patch 特征]
+    D --> E[2×2 Patch 合并与 MLP 投影]
+    E --> F[64 个视觉 Token]
+    G[背景、英文问题及候选答案] --> H[Laya 文本编码与选项标记]
+    F --> I[视觉与文本 Token 拼接]
+    H --> I
+    I --> J[ModernBERT 多模态编码]
+    J --> K[决策头：候选选项 Logits]
+    K --> L[温度校准与 Softmax]
+    L --> M[结构化答案及概率 JSON]
+```
+
+上述流程对应本仓库当前 v0.4 checkpoint 的默认配置，核心实现位于 [`src/devision/model.py`](src/devision/model.py) 与 [`src/devision/infer.py`](src/devision/infer.py)。
+
+#### 图像编码（SigLIP2）
+
+原始图片转换为 RGB，保持宽高比缩放并填充到 256×256 像素。视觉编码器采用 16×16 像素的 Patch，将图片划分为 16×16 网格，共 256 个图像特征，每个特征为 768 维。
+
+SigLIP2 的视觉 Transformer 通过注意力机制提取物体、颜色、场景及空间布局等语义信息。这里使用保留空间网格的 Patch 特征，供后续视觉问答使用。
+
+#### 视觉与语言特征对齐（Projector）
+
+投影层将相邻的 2×2 Patch 特征合并，经过 LayerNorm、线性变换、GELU 和第二次线性变换，将视觉序列压缩为 64 个 Token，同时映射到 ModernBERT 的文本特征维度。这使视觉与文本可以共享同一 Transformer 序列，并降低后续编码的计算开销。特征压缩和输入分辨率也会限制模型对微小目标的辨识能力。
+
+#### 多模态融合（ModernBERT）
+
+Laya 将问题、选项、选项说明和文字背景组织成文本 Token 序列，并为每个选项设置对应的标记位置。模型在 `[CLS]` 后面插入视觉 Token，再由 ModernBERT 对整段序列进行双向编码。
+
+同一张图片可以关联多道题目。推理时视觉编码结果在这些题目之间共享，随后每道题根据自身文字和候选答案完成编码与打分。
+
+#### 决策头与概率校准
+
+Laya 决策头结合题型特征及编码后的选项标记，为每个候选答案生成一个实数分数（Logit）。模型按题型与选项数量选择 checkpoint 中的温度参数 `T`，计算：
+
+```text
+P(i) = exp(logit_i / T) / Σ exp(logit_j / T)
+```
+
+- `noul` 返回两个候选值 `false`、`true` 中 `true` 的概率。
+- `choice` 返回全部候选值的概率分布（总和为 1），最大概率对应 `choice` 字段。
+- `confidence = (n × Pmax - 1) / (n - 1)`，其中 `n` 为选项数。均匀分布对应 0，最大概率为 1 时对应 1。
+
+温度校准用于改善输出概率与实际正确率之间的一致性。实际业务仍需通过标注数据验证概率可靠性，尤其是小物体、低清晰度图像和专业场景。
+
+### 3. 模型训练
+
+训练流程主要包括三个阶段。
+
+1. **视觉语言对齐**。通过图像字幕及掩码词预测等任务训练投影层，建立视觉特征与 ModernBERT 语义空间的联系，部分训练配置还使用 LoRA 对文本模型进行适配。
+2. **视觉决策训练**。将 VQAv2、GQA、计数、物体存在性及空间关系等数据整理成带有标准答案概率分布的问答样本，使模型学会依据图片和问题给候选选项打分。
+3. **验证与温度拟合**。在开发集上评估准确率及负对数似然（NLL）等指标，拟合不同题型和选项规模的温度参数。后续可使用特定业务的错例继续训练，并通过保留验证集和通用样本回放评估能力变化。
+
+代码还包含问题条件视觉注意力、局部图像视图、数字读取和专用读数组合等实验能力，需使用启用这些组件的相应 checkpoint。当前本地 v0.4 配置采用上述基础视觉决策路径。
+
+## 应用场景
+
+deVision 适合将大量图像转换为有明确含义、可按概率筛选的业务数据。以下示例中的问题使用英文，以符合模型的主要训练语料。
+
+| 应用方向 | 可判断的内容 | 英文问题示例 | 题型 |
+|---|---|---|---|
+| 视频画面巡检 | 是否有人进入画面、是否存在可见物品 | `Is there a person in the corridor?` | `noul` |
+| 工业视觉质检 | 配件是否可见、包装是否完整、明显外观异常 | `Is the box visibly damaged?` | `noul` |
+| 仓储与货架管理 | 物品类别、货架占用、少量物品计数 | `How many boxes are on the shelf?` | `choice` |
+| 门店与零售分析 | 货架状态、商品类型、陈列区域 | `Is the shelf empty?` | `noul` |
+| 图片内容审核与归类 | 室内外、场景类别、图像主体 | `Which scene is shown in the image?` | `choice` |
+| 交通画面分析 | 可见车辆的类别、明显场景变化 | `Which type of vehicle is shown?` | `choice` |
+| 机器人环境感知 | 前方物品类别、可见障碍及相对方位 | `Where is the chair relative to the table?` | `choice` |
+| 数据集自动标注 | 对图片进行存在性、属性及场景的初步标注 | `Is there a dog in the image?` | `noul` |
+
+### 业务系统集成示例
+
+以仓库画面巡检为例，业务系统可以定时从摄像头或图片目录获取画面，将图片与多道业务问题一起发送到 deVision HTTP API。
+
+```json
+{
+  "image": "E:/warehouse/frame.jpg",
+  "state": "warehouse entrance, fixed camera image",
+  "questions": {
+    "has_box": {"type": "noul", "instructions": "Is there a cardboard box in the image?"},
+    "box_count": {"type": "choice", "instructions": "How many cardboard boxes are visible?",
+                  "criteria": {"0": null, "1": null, "2": null, "3": null, "4": null, "5": null, "6": null}}
+  }
+}
+```
+
+针对 `has_box`，业务程序可以设置三段式处理规则。例如概率 ≥ 0.90 时记录为发现纸箱，概率 ≤ 0.10 时记录为未发现，中间区间进入人工复核。这些阈值仅用于说明集成方式，实际阈值应根据业务数据上的漏报率、误报率和人工复核成本确定。对于 `box_count`，可以同时记录最高概率选项及全部概率，低置信度样本进入复核。
+
+### 能力边界
+
+- 模型的主要输入是单张静态图片。视频应用需要外部程序抽帧，连续轨迹、跨帧跟踪及事件时序判断由业务系统完成。
+- 当前默认图像分辨率为 256×256，密集计数、小字、远处物体、复杂图表及细微缺陷的识别能力有限。
+- 输出面向预定义候选答案，支持通过程序进行条件判断、筛选和统计。物体坐标、实例分割掩码、自由文本解释和精确 OCR 需使用对应的专用模型。
+- 英文题面应清楚、单一，合理设置候选选项和 `state`；接近均匀分布或无法辨识的结果适合转人工复核。
+- 在涉及人员安全、设备控制或其他高影响决策的流程中，应结合专用检测系统、独立验证和人工确认。
 
 ## 安装
 
@@ -21,6 +135,7 @@ pip install "devision[train]"   # 再加训练
 
 | 脚本 | 系统 | 作用 |
 |---|---|---|
+| `run.bat` | Windows | 一键启动 Web Demo 并自动打开浏览器，支持 `run.bat api` |
 | `start-api.bat` / `start-api.sh` | Win / Linux | 常驻 API（`deploy/server.py`，模型只加载一次） |
 | `start-web.bat` / `start-web.sh` | Win / Linux | 官方 Web Demo |
 | `deploy/setup.bat` / `deploy/setup.sh` | Win / Linux | 目标机安装依赖（**cpu 与 cuda 二选一**） |
@@ -231,7 +346,7 @@ devision-serve   # 浏览器打开 http://127.0.0.1:8000 是 web demo
 
 仓库内运行 `uv run devision-serve`。默认加载 `lukbit/devision`，也可用 `--checkpoint` 指定其他模型仓库或本地 checkpoint 目录。
 
-常用参数：`--device cpu|cuda|mps`（默认自动），`--no-demo` 只开接口。
+常用参数：`--device cpu|cuda|mps`（默认自动），`--no-demo` 只开接口，仓库当前源码支持 `--open-browser` 在服务启动后自动打开 Web Demo。
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/systemone -H 'Content-Type: application/json' -d '{
@@ -262,7 +377,7 @@ curl -s http://127.0.0.1:8000/v1/systemone -H 'Content-Type: application/json' -
 - 响应与 Jev 相同：`noul` 是陈述成立的概率；`confidence = (n·p_max − 1)/(n − 1)`。请求不合法返回 422。
 - 速度：Mac CPU 上单题 P50 约 0.175 秒、P95 约 0.190 秒（4 线程、FP32、200 道单题请求，排除预热）。
 
-## 适合做什么
+## 业务问题设计与计数示例
 
 用概率做阈值，没把握的转给人或更强的模型；阈值请在自己的数据上验证。
 
@@ -390,3 +505,9 @@ uv run devision-pipeline configs/scratch.yaml    # 从头训练
 ## 许可
 
 代码和权重为 [Apache-2.0](https://github.com/byebyebruce/devision/blob/master/LICENSE)。训练数据各有条款，部分非商用（如 ScienceQA），请按用途自行核对。
+
+## 参考源项目
+
+本仓库的视觉决策模型、训练流程与 Jev 兼容接口基于上游 deVision 开源项目。本地部署脚本和 Web Demo 启动方式在此基础上进行了适配。
+
+- 原 GitHub 仓库：[byebyebruce/devision](https://github.com/byebyebruce/devision)
